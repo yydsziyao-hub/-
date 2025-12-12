@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arix Signature Interactive Christmas Tree</title>
+    <style>
+        /* 基础重置与沉浸式背景 */
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background-color: #020617; }
+        
+        /* 加载动画 */
+        #loader {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #A5F3FC; font-family: 'Courier New', sans-serif; letter-spacing: 2px;
+            font-size: 12px; pointer-events: none; z-index: 10; opacity: 1; transition: opacity 1s;
+        }
+        
+        /* UI 提示层 */
+        #ui-layer {
+            position: absolute; bottom: 40px; left: 0; width: 100%; text-align: center;
+            pointer-events: none; z-index: 5;
+            font-family: 'Times New Roman', serif; color: rgba(255, 255, 255, 0.4);
+            font-size: 14px; letter-spacing: 3px; text-transform: uppercase;
+        }
+        
+        /* 交互按钮 */
+        #interact-btn {
+            pointer-events: auto; cursor: pointer; border: 1px solid rgba(165, 243, 252, 0.3);
+            background: rgba(2, 6, 23, 0.5); color: #A5F3FC; padding: 12px 24px;
+            border-radius: 30px; transition: all 0.3s ease; backdrop-filter: blur(5px);
+            text-transform: uppercase; letter-spacing: 2px; font-size: 10px;
+        }
+        #interact-btn:hover { background: #A5F3FC; color: #020617; box-shadow: 0 0 20px #A5F3FC; }
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "react": "https://esm.sh/react@18.2.0",
+                "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+                "three": "https://esm.sh/three@0.160.0",
+                "@react-three/fiber": "https://esm.sh/@react-three/fiber@8.15.12?external=react,react-dom,three",
+                "@react-three/drei": "https://esm.sh/@react-three/drei@9.96.1?external=react,react-dom,three,@react-three/fiber",
+                "framer-motion": "https://esm.sh/framer-motion@10.16.16",
+                "framer-motion-3d": "https://esm.sh/framer-motion-3d@10.16.16?external=react,framer-motion,three,@react-three/fiber",
+                "uuid": "https://esm.sh/uuid@9.0.1"
+            }
+        }
+    </script>
+    
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+    <div id="loader">INITIALIZING ARIX ENGINE...</div>
+    <div id="root"></div>
+    <div id="ui-layer">
+        <button id="interact-btn" onclick="window.dispatchEvent(new CustomEvent('toggle-tree'))">
+            Toggle Formation
+        </button>
+    </div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useMemo, useRef, useEffect, Suspense } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import * as THREE from 'three';
+        import { Canvas, useFrame } from '@react-three/fiber';
+        import { Text, OrbitControls, Environment, Float, Sparkles, PerspectiveCamera } from '@react-three/drei';
+        import { EffectComposer, Bloom, Vignette } from '@react-three/drei'; // Using Drei's abstraction for simplicity
+        import { motion } from 'framer-motion-3d';
+        import { v4 as uuidv4 } from 'uuid';
+
+        // --- 配置常量 ---
+        const COLORS = {
+            MIDNIGHT: "#020617",
+            ICE: "#A5F3FC",
+            SNOW: "#FFFFFF",
+            GOLD_ACCENT: "#FFD700"
+        };
+
+        const COUNT = 600; // 粒子数量
+
+        // --- 数学工具：生成两种状态的坐标 ---
+        const generatePositions = (count) => {
+            const particles = [];
+            for (let i = 0; i < count; i++) {
+                // 1. 散落态 (Scattered): 随机分布在球体空间
+                const r = 15 * Math.cbrt(Math.random());
+                const theta = Math.random() * 2 * Math.PI;
+                const phi = Math.acos(2 * Math.random() - 1);
+                const xS = r * Math.sin(phi) * Math.cos(theta);
+                const yS = r * Math.sin(phi) * Math.sin(theta);
+                const zS = r * Math.cos(phi);
+
+                // 2. 树形态 (Tree): 圆锥螺旋
+                // y 从 -6 到 6
+                const yT = -6 + (i / count) * 12; 
+                const radius = 5 * (1 - (yT + 6) / 13); // 底部宽，顶部窄
+                const angle = i * 0.5; // 螺旋密度
+                const xT = radius * Math.cos(angle);
+                const zT = radius * Math.sin(angle);
+
+                particles.push({
+                    id: uuidv4(),
+                    scattered: [xS, yS, zS],
+                    tree: [xT, yT, zT],
+                    scale: Math.random() * 0.5 + 0.1,
+                    color: Math.random() > 0.8 ? COLORS.SNOW : COLORS.ICE
+                });
+            }
+            return particles;
+        };
+
+        // --- 单个粒子组件 (使用 Framer Motion 实现平滑过渡) ---
+        const Particle = ({ data, isTree }) => {
+            const targetPos = isTree ? data.tree : data.scattered;
+            
+            return (
+                <motion.mesh
+                    animate={{ 
+                        x: targetPos[0], 
+                        y: targetPos[1], 
+                        z: targetPos[2] 
+                    }}
+                    transition={{ 
+                        duration: 2.5, 
+                        ease: "easeInOut",
+                        delay: Math.random() * 0.5 // 随机延迟，增加流动感
+                    }}
+                    rotation={[Math.random() * Math.PI, Math.random() * Math.PI, 0]}
+                >
+                    {/* 使用八面体模拟钻石/冰晶 */}
+                    <octahedronGeometry args={[data.scale * 0.3, 0]} />
+                    <meshStandardMaterial 
+                        color={data.color} 
+                        emissive={data.color}
+                        emissiveIntensity={1.5}
+                        roughness={0.1}
+                        metalness={0.9}
+                    />
+                </motion.mesh>
+            );
+        };
+
+        // --- 漂浮文字组件 ---
+        const FloatingText = ({ isTree }) => {
+            // 文字配置：Scattered 时文字虽然在，但位置随机或淡出；Tree 时聚合到特定位置
+            // 这里我们让文字始终存在，但伴随状态改变位置
+            
+            // 字体：Allura (Google Fonts Calligraphic)
+            const fontUrl = "https://fonts.gstatic.com/s/allura/v21/9oRPNYsQpS4zjuAPjAI.woff";
+
+            return (
+                <group>
+                     {/* 主标题 Merry Christmas */}
+                    <motion.group
+                        animate={{
+                            y: isTree ? 7 : 0, // 树顶 vs 中心
+                            z: isTree ? 0 : 5,
+                            scale: isTree ? 1 : 1.5,
+                            rotateX: isTree ? 0 : Math.PI / 6
+                        }}
+                        transition={{ duration: 2, type: "spring" }}
+                    >
+                        <Float speed={2} rotationIntensity={0.5} floatIntensity={1}>
+                            <Text
+                                font={fontUrl}
+                                fontSize={1.5}
+                                color={COLORS.SNOW}
+                                anchorX="center"
+                                anchorY="middle"
+                                outlineWidth={0.02}
+                                outlineColor={COLORS.ICE}
+                            >
+                                Merry Christmas
+                                <meshPhysicalMaterial 
+                                    emissive={COLORS.SNOW} 
+                                    emissiveIntensity={0.5} 
+                                    metalness={1} 
+                                    roughness={0} 
+                                    clearcoat={1}
+                                />
+                            </Text>
+                        </Float>
+                    </motion.group>
+
+                    {/* 副标题 I Love You 小媛 */}
+                    <motion.group
+                        animate={{
+                            y: isTree ? 0 : -3,
+                            z: isTree ? 4 : 2,
+                            scale: isTree ? 0.8 : 1
+                        }}
+                        transition={{ duration: 2.5, delay: 0.2 }}
+                    >
+                        {/* 注意：中文字体需要支持中文的字体文件。
+                           由于 CDN 中文字体文件极大(10MB+)，这里为了演示稳定性，
+                           我们使用 Google Fonts 的 'Ma Shan Zheng' (书法体)
+                        */}
+                        <Float speed={3} rotationIntensity={0.2} floatIntensity={0.5}>
+                            <Text
+                                font="https://fonts.gstatic.com/s/mashanzheng/v11/NaPKcZOR2UoYdB9pQ5Rj2o8.woff"
+                                fontSize={0.8}
+                                color={COLORS.ICE}
+                                anchorX="center"
+                                anchorY="middle"
+                                position={[0, -1, 0]} // 稍微下移
+                            >
+                                I Love You 小媛
+                                <meshPhysicalMaterial 
+                                    emissive={COLORS.ICE} 
+                                    emissiveIntensity={0.8} 
+                                    metalness={0.8} 
+                                    roughness={0.2}
+                                />
+                            </Text>
+                        </Float>
+                    </motion.group>
+                </group>
+            );
+        };
+
+        // --- 场景主逻辑 ---
+        const Experience = () => {
+            const [isTree, setIsTree] = useState(false); // 初始为散落态
+            const particles = useMemo(() => generatePositions(COUNT), []);
+            
+            // 监听外部按钮点击
+            useEffect(() => {
+                const handler = () => setIsTree(prev => !prev);
+                window.addEventListener('toggle-tree', handler);
+                return () => window.removeEventListener('toggle-tree', handler);
+            }, []);
+
+            // 自动旋转组
+            const groupRef = useRef();
+            useFrame((state, delta) => {
+                if (groupRef.current) {
+                    groupRef.current.rotation.y += delta * 0.1;
+                }
+            });
+
+            return (
+                <>
+                    <PerspectiveCamera makeDefault position={[0, 0, 20]} fov={45} />
+                    <OrbitControls 
+                        enablePan={false} 
+                        enableZoom={true} 
+                        minDistance={10} 
+                        maxDistance={40} 
+                        autoRotate={true}
+                        autoRotateSpeed={0.5}
+                    />
+
+                    {/* 灯光设置：模仿东京夜景照明 */}
+                    <ambientLight intensity={0.2} color={COLORS.MIDNIGHT} />
+                    <spotLight position={[10, 20, 10]} angle={0.3} penumbra={1} intensity={2} color={COLORS.ICE} />
+                    <pointLight position={[-10, -10, -10]} intensity={1} color={COLORS.SNOW} />
+                    
+                    {/* 环境映射，给金属材质反射 */}
+                    <Environment preset="city" />
+
+                    {/* 核心内容组 */}
+                    <group ref={groupRef}>
+                        {particles.map(data => (
+                            <Particle key={data.id} data={data} isTree={isTree} />
+                        ))}
+                        
+                        <FloatingText isTree={isTree} />
+                    </group>
+
+                    {/* 额外的环境氛围粒子（永远漂浮） */}
+                    <Sparkles count={100} scale={12} size={2} speed={0.4} opacity={0.5} color={COLORS.ICE} />
+
+                    {/* 后处理特效：辉光 + 晕影 */}
+                    <EffectComposer disableNormalPass>
+                        <Bloom 
+                            luminanceThreshold={0.8} 
+                            mipmapBlur 
+                            intensity={1.5} 
+                            radius={0.4}
+                        />
+                        <Vignette eskil={false} offset={0.1} darkness={1.1} />
+                    </EffectComposer>
+                </>
+            );
+        };
+
+        // --- 入口 ---
+        const App = () => {
+            // 移除 Loading 遮罩
+            useEffect(() => {
+                const timer = setTimeout(() => {
+                    const loader = document.getElementById('loader');
+                    if(loader) loader.style.opacity = '0';
+                }, 1000);
+                return () => clearTimeout(timer);
+            }, []);
+
+            return (
+                <Canvas 
+                    gl={{ antialias: false, toneMapping: THREE.ReinhardToneMapping, toneMappingExposure: 1.5 }}
+                    dpr={[1, 2]} // 优化高分屏性能
+                >
+                    <color attach="background" args={[COLORS.MIDNIGHT]} />
+                    <fog attach="fog" args={[COLORS.MIDNIGHT, 10, 50]} />
+                    <Suspense fallback={null}>
+                        <Experience />
+                    </Suspense>
+                </Canvas>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
